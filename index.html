@@ -1,0 +1,357 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+<title>웅이 쓰다듬기</title>
+<style>
+*{margin:0;padding:0;box-sizing:border-box;}
+body{
+  background:#111;width:100vw;height:100vh;overflow:hidden;
+  display:flex;justify-content:center;align-items:center;
+  font-family:sans-serif;touch-action:none;
+}
+.container{position:relative;width:400px;max-width:90vw;}
+.cat{
+  width:100%;display:block;border-radius:24px;user-select:none;
+  transition:transform 80ms ease-out;
+  box-shadow:0 20px 40px rgba(0,0,0,0.5);
+}
+.catWrap{width:100%;display:block;will-change:transform;transform:translateZ(0);}
+.catWrap.idle{animation:floaty 2.8s ease-in-out infinite;}
+@keyframes floaty{
+  0%{transform:translateY(0px) rotate(0deg);}
+  50%{transform:translateY(-7px) rotate(-0.35deg);}
+  100%{transform:translateY(0px) rotate(0deg);}
+}
+.text{
+  position:absolute;top:-94px;width:100%;text-align:center;
+  color:white;font-size:24px;font-weight:bold;
+}
+
+/* 카운터 HUD */
+.counterWrap{
+  position:absolute;
+  top:-50px;
+  width:100%;
+  display:flex;
+  justify-content:center;
+  align-items:center;
+  gap:10px;
+  pointer-events:auto;
+}
+.counterPill{
+  color:rgba(255,255,255,0.9);
+  font-size:14px;
+  padding:6px 10px;
+  border-radius:999px;
+  background:rgba(0,0,0,0.35);
+  border:1px solid rgba(255,255,255,0.14);
+  backdrop-filter: blur(6px);
+}
+.resetBtn{
+  all:unset;
+  cursor:pointer;
+  color:rgba(255,255,255,0.85);
+  font-size:13px;
+  padding:6px 10px;
+  border-radius:999px;
+  background:rgba(255,255,255,0.08);
+  border:1px solid rgba(255,255,255,0.12);
+}
+.resetBtn:hover{
+  background:rgba(255,255,255,0.12);
+}
+
+/* ✅ 터치 위치 흰 퍼프(.pet) 효과 제거 */
+
+.heart{
+  position:absolute;pointer-events:none;font-size:22px;
+  text-shadow:0 0 10px rgba(255,255,255,0.25), 0 0 20px rgba(255,105,180,0.18);
+  filter: blur(0.15px);
+  animation:float 1.8s ease-out forwards;
+}
+@keyframes float{
+  0%{opacity:0;transform:translate(-50%, 8px) scale(0.75);}
+  15%{opacity:1;}
+  100%{opacity:0;transform:translate(calc(-50% + var(--dx, 0px)), -70px) scale(1.15);}
+}
+</style>
+</head>
+<body>
+<div class="container" id="container">
+  <div class="text">웅이를 쓰다듬어보세요</div>
+
+  <div class="counterWrap">
+    <div class="counterPill" id="counter">쓰다듬은 횟수 0회</div>
+    <button class="resetBtn" id="reset" type="button">누적 초기화</button>
+  </div>
+
+  <div class="catWrap idle" id="catWrap">
+  <img src="woong.png" class="cat" id="cat" alt="웅이" draggable="false">
+</div>
+</div>
+
+<audio id="catpurr" src="catpurr.mp3" preload="auto" loop></audio>
+
+<script>
+const container = document.getElementById('container');
+const cat = document.getElementById('cat');
+const catWrap = document.getElementById('catWrap');
+
+function setIdle(on){
+  if(!catWrap) return;
+  catWrap.classList.toggle('idle', !!on);
+}
+
+setIdle(true);
+
+
+
+// ===============================
+// 사운드: 하트(💖) 영역에서만 "쓰다듬는 동안" 계속 재생(루프)
+// ✅ 드래그 시작 지점이 💢(빠직)이어도, 이후 💖로 들어가면 소리가 나야 함.
+// -> 해결: 드래그 시작(mousedown/touchstart)에서 오디오를 '무음으로 먼저 재생'해두고,
+//    이동 중에는 재생/정지 대신 volume(0/1)만 토글함.
+// - 💢(빠직) 영역으로 들어가면 즉시 무음(=바로 끊김처럼 들림)
+// - 드래그가 끝나면 정지
+// ===============================
+const purr = document.getElementById('catpurr');
+let purrPlaying = false;
+
+function beginPurrSilently(){
+  if(!purr) return;
+  if(purrPlaying) return;
+
+  purr.loop = true;
+  purr.volume = 0;
+
+  try{
+    const pr = purr.play();
+    if(pr && typeof pr.catch === 'function') pr.catch(()=>{});
+    purrPlaying = true;
+  }catch(e){}
+}
+
+function setPurrAudible(on){
+  if(!purr) return;
+  if(!purrPlaying) return;
+  purr.volume = on ? 1 : 0;
+}
+
+function stopPurr(){
+  if(!purr) return;
+  try{
+    purr.volume = 0;
+    purr.pause();
+    purr.currentTime = 0;
+  }catch(e){}
+  purrPlaying = false;
+}
+
+
+// ===============================
+// 이모지 빈도 (이전 more_emoji 값 유지)
+// ※ 이제 "드래그 중"에만 발생하도록 바뀌어서, 체감이 적으면 여기 값을 살짝 더 올리면 됨.
+// ===============================
+const EMOJI_INTERVAL_MS = 180;
+const EMOJI_SKIP_CHANCE = 0.03;
+const MAX_EMOJIS_ON_SCREEN = 10;
+
+let nextEmojiAt = 0;
+
+function spawnEmoji(symbol, x, y){
+  if(document.querySelectorAll('.heart').length >= MAX_EMOJIS_ON_SCREEN) return false;
+
+  const el = document.createElement('div');
+  el.className = 'heart';
+  el.textContent = symbol;
+
+  el.style.left = x + 'px';
+  el.style.top = y + 'px';
+
+  const dx = (Math.random() - 0.5) * 28; // -14~14px
+  el.style.setProperty('--dx', dx + 'px');
+
+  container.appendChild(el);
+  setTimeout(()=> el.remove(), 1800);
+  return true;
+}
+
+function trySpawnEmoji(symbol, x, y){
+  const now = performance.now();
+  if(now < nextEmojiAt) return false;
+
+  nextEmojiAt = now + EMOJI_INTERVAL_MS;
+
+  if(Math.random() < EMOJI_SKIP_CHANCE) return false;
+  return spawnEmoji(symbol, x, y);
+}
+
+// ===============================
+// 카운트: "하트 영역을 쓰다듬는 드래그" 1번당 1회
+// - 드래그(터치 포함) 한 번 = 1회
+// - 단, 드래그 중에 '하트 영역'을 한 번이라도 지나가야 카운트됨
+// - 누적은 localStorage에 저장
+// ===============================
+const counterEl = document.getElementById('counter');
+const resetBtn = document.getElementById('reset');
+
+let sessionCount = 0;
+let totalCount = parseInt(localStorage.getItem('petHeartTotalCount') || '0', 10);
+
+function updateCounter(){
+  counterEl.textContent = `쓰다듬은 횟수 ${totalCount}회`;
+}
+
+function incCounter(){
+  sessionCount += 1;
+  totalCount += 1;
+  localStorage.setItem('petHeartTotalCount', String(totalCount));
+  updateCounter();
+}
+
+resetBtn.addEventListener('click', ()=>{
+  totalCount = 0;
+  localStorage.setItem('petHeartTotalCount', '0');
+  updateCounter();
+});
+
+updateCounter();
+
+// ===============================
+// 영역 판정
+// ===============================
+function isAngryZone(){
+  return false;
+}
+
+function isHeartZone(){
+  return true;
+}
+
+// ===============================
+// 흔들림: 💖는 천천히, 💢는 지금 느낌 유지
+// ===============================
+function wobble(kind){
+  clearTimeout(window.catTimer);
+
+  if(kind === 'heart'){
+    cat.style.transition = 'transform 200ms ease-out';
+    const rotate = (Math.random() - 0.5) * 2.2;
+    cat.style.transform = `scale(1.015) rotate(${rotate}deg)`;
+
+    window.catTimer = setTimeout(()=>{
+      cat.style.transform = 'scale(1) rotate(0deg)';
+    }, 240);
+    return;
+  }
+
+  cat.style.transition = 'transform 80ms ease-out';
+  const rotate = (Math.random() - 0.5) * 3;
+  cat.style.transform = `scale(1.02) rotate(${rotate}deg)`;
+
+  window.catTimer = setTimeout(()=>{
+    cat.style.transform = 'scale(1) rotate(0deg)';
+  }, 80);
+}
+
+// ===============================
+// 입력 처리: "드래그 중"일 때만 반응
+// ===============================
+let dragging = false;
+let countedThisDrag = false;
+let resetThisDrag = false;
+let activeTouchId = null;
+
+function petAtClient(clientX, clientY){
+  const rect = container.getBoundingClientRect();
+  const localX = clientX - rect.left;
+  const localY = clientY - rect.top;
+
+  // 컨테이너 밖이면 무시(이모지/카운트/흔들림 모두 방지)
+  // + 사운드는 즉시 정지
+  if(localX < 0 || localY < 0 || localX > rect.width || localY > rect.height){
+    setPurrAudible(false);
+    return;
+  }
+
+  // 💖 영역을 "드래그 중"에 처음 밟는 순간 1회 카운트
+  if(!countedThisDrag && isHeartZone(localX, localY)){
+    incCounter();
+    countedThisDrag = true;
+  }
+
+  // 중앙 영역에서만 하트 생성
+  if(localX > 90 && localX < 300){
+    setPurrAudible(true);
+
+    const spawned = trySpawnEmoji('💖', localX, localY);
+    if(spawned) wobble('heart');
+  }
+}
+
+// Mouse
+container.addEventListener('mousedown', (e)=>{
+  dragging = true;
+  countedThisDrag = false;
+  resetThisDrag = false;
+  setIdle(false);
+  beginPurrSilently();
+  petAtClient(e.clientX, e.clientY);
+});
+
+document.addEventListener('mousemove', (e)=>{
+  if(!dragging) return;
+  petAtClient(e.clientX, e.clientY);
+});
+
+document.addEventListener('mouseup', ()=>{
+  dragging = false;
+  activeTouchId = null;
+  stopPurr();
+  setIdle(true);
+});
+
+// Touch
+container.addEventListener('touchstart', (e)=>{
+  if(!e.touches.length) return;
+  const t = e.touches[0];
+  activeTouchId = t.identifier;
+  dragging = true;
+  countedThisDrag = false;
+  resetThisDrag = false;
+  setIdle(false);
+  beginPurrSilently();
+  petAtClient(t.clientX, t.clientY);
+}, { passive:true });
+
+document.addEventListener('touchmove', (e)=>{
+  if(!dragging) return;
+  // activeTouchId를 우선 사용(멀티터치 대비)
+  let touch = null;
+  for(const t of e.touches){
+    if(activeTouchId === null || t.identifier === activeTouchId){
+      touch = t; break;
+    }
+  }
+  if(!touch) return;
+  petAtClient(touch.clientX, touch.clientY);
+}, { passive:true });
+
+document.addEventListener('touchend', ()=>{
+  dragging = false;
+  activeTouchId = null;
+  stopPurr();
+  setIdle(true);
+}, { passive:true });
+
+document.addEventListener('touchcancel', ()=>{
+  dragging = false;
+  activeTouchId = null;
+  stopPurr();
+  setIdle(true);
+}, { passive:true });
+</script>
+</body>
+</html>
